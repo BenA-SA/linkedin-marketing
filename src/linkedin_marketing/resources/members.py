@@ -206,8 +206,10 @@ class Members(Resource):
         """The member's person URN and where it came from.
 
         Order: ``LINKEDIN_MEMBER_URN``, ``/v2/userinfo`` (``openid profile``),
-        ``/rest/adAccountUsers?q=authenticatedUser`` (``r_ads``). The answer
-        is cached for the client's lifetime.
+        ``/rest/adAccountUsers?q=authenticatedUser`` (``r_ads``). A lookup
+        that fails with ``AuthError`` or ``ApiError`` (missing scope, 4xx/5xx,
+        LinkedIn unreachable) moves on to the next; a ``RateLimitError``
+        propagates. The answer is cached for the client's lifetime.
         """
         if self._resolved:
             return dict(self._resolved)
@@ -220,7 +222,7 @@ class Members(Resource):
         ):
             try:
                 urn = lookup()
-            except AuthError as exc:
+            except (AuthError, ApiError) as exc:
                 attempts[source] = f"{type(exc).__name__} HTTP {exc.status_code}"
                 continue
             if urn:

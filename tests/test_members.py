@@ -130,6 +130,12 @@ class TestMemberUrn:
             assert wired.members.whoami() == {"person_urn": MEMBER, "source": "adAccountUsers"}
         assert users.calls[0].request.url.query.decode() == "q=authenticatedUser"
 
+    def test_non_auth_userinfo_failure_still_falls_back(self, tmp_path, api):
+        api.get(USERINFO_URL).mock(return_value=httpx.Response(404, json={}))
+        route(api, "GET", "/adAccountUsers", json={"elements": [{"user": MEMBER}]})
+        with LinkedInClient(make_settings(tmp_path), httpx.Client()) as wired:
+            assert wired.members.whoami()["source"] == "adAccountUsers"
+
     def test_unresolved_names_every_attempt(self, tmp_path, api):
         api.get(USERINFO_URL).mock(return_value=httpx.Response(403, json={}))
         route(api, "GET", "/adAccountUsers", status=403)
