@@ -21,8 +21,8 @@ uv run ruff check . && uv run ruff format --check .
 - **API logic lives in the library.** The MCP layer (`linkedin_marketing/mcp`)
   only calls the library and returns `to_dict()` output.
 - **Writes go through `Guard.execute`** with a `WritePlan`, so they get the dry
-  run, read-only mode, allow-lists and the audit log. Don't add delete or billing
-  operations.
+  run, read-only mode, allow-lists and the audit log. Don't add billing
+  operations, and no deletes beyond a member deleting their own post.
 - **Every endpoint needs a request-shaping test** that pins the method, path,
   query and body.
 - **Errors** are `LinkedInError` subclasses that carry their values as

@@ -9,8 +9,9 @@ Cursor and other MCP clients can use it too.
   DataFrame-friendly `to_dict()` / `to_records()`.
 - **Safe writes.** Every write returns the exact request as a dry run unless you pass
   `confirm=True`. On top of that: read-only mode (on by default), allow-lists for
-  ad accounts and pages, a daily-budget cap, and a local JSONL audit log. There are
-  no delete endpoints, no billing, and no member-profile scraping.
+  ad accounts and pages, a daily-budget cap, and a local JSONL audit log. There is
+  no billing, no member-profile scraping, and the only delete is a member removing
+  their own post.
 - **Modular.** Switch modules on and off to match the LinkedIn products your
   app is approved for.
 
@@ -119,6 +120,29 @@ client.organizations.posts(organization_id)
 client.events.by_organizer(organization_id)
 ```
 
+**Share on LinkedIn: post as yourself** (experimental). The `members` module
+posts to the authenticated member's own profile (company pages are the
+`organizations` module). Every call is a dry run until `confirm=True`; files
+are checked locally first and only uploaded on a confirmed, writable call.
+
+```python
+client.members.whoami()        # {"person_urn": "urn:li:person:...", "source": ...}
+
+client.members.create_post("Our Q4 guide is out", visibility="CONNECTIONS")
+client.members.create_post("New article", link_url="https://example.com/guide",
+                           link_title="The guide", link_thumbnail="thumb.png")
+client.members.create_post("Two charts", images=["one.png", "two.png"],
+                           image_alt_texts=["Revenue", "Costs"])
+client.members.create_post("The deck", document="deck.pdf", document_title="Q4 deck")
+client.members.repost("urn:li:share:6844785523593134080", "Worth a read")
+client.members.delete_post("urn:li:share:6844785523593134080")
+```
+
+Text uses LinkedIn's "little" format; reserved characters (`#`, `@`, `(`, `*`,
+`_` ...) are escaped so they post literally. Pass `escape=False` to send your own
+mention or hashtag markup. LinkedIn's API cannot schedule posts: a confirmed post
+goes live immediately.
+
 **Conversions API, end to end** (experimental). A rule only gets conversions
 attributed to the campaigns associated with it, so associate them when you
 create the rule or afterwards. Each call below is a dry run until you add
@@ -157,6 +181,7 @@ a `context` dict of the values that caused it, ready for structured logging:
 | `audiences` | Matched Audiences | `r_ads` / `rw_dmp_segments` | experimental | list/create DMP segments; add or remove contacts and companies |
 | `organizations` | Community Management API | `r_organization_social`, `r_organization_admin` / `w_organization_social`, `rw_organization_admin` | experimental | pages you administer, posts, social metadata, follower/page/share statistics, follower count; create a post |
 | `events` | Events Management API | `r_events` | experimental | events by organizer (read-only) |
+| `members` | Share on LinkedIn | none / `w_member_social` (+ optional `openid profile`) | experimental | the member's person URN; post as the member (text, link, image, 2-20 images, PDF/PPT/DOC document) to PUBLIC or CONNECTIONS; repost a post with commentary; delete the member's own post |
 
 **Live-tested** means the requests were verified against the real API on
 LinkedIn-Version `202610` (October 2026). **Experimental** means they were built
@@ -174,10 +199,13 @@ Enable modules with `LINKEDIN_MODULES` (default `ads,reporting,ad_library`, or
 `all`). Using a disabled module raises `ModuleDisabledError` before any request is
 made, and the MCP server doesn't register tools for disabled modules.
 
-**Deliberately not included:** delete endpoints of any kind, billing,
-creating campaigns or creatives (a mistake there spends money on a live
-audience, so build those in Campaign Manager), editing or deleting posts,
-member-profile data, and any scraping.
+**Deliberately not included:** delete endpoints (except a member deleting
+their own post), billing, creating campaigns or creatives (a mistake there
+spends money on a live audience, so build those in Campaign Manager), editing
+posts, editing or deleting page posts, member-profile data, and any scraping.
+Member comments and reactions are not offered because LinkedIn documents them
+under `w_member_social_feed`, which Share on LinkedIn does not grant; member
+video posts are not offered yet.
 
 ## Getting a LinkedIn app and a token
 
@@ -185,8 +213,11 @@ member-profile data, and any scraping.
    It must be linked to a LinkedIn Company Page.
 2. On the **Products** tab, request each product you need: **Advertising API**,
    **LinkedIn Ad Library**, **Lead Sync API**, **Conversions API**, **Matched Audiences**,
-   **Community Management API**, **Events Management API**. Some are approved
-   instantly; others go through review.
+   **Community Management API**, **Events Management API**, **Share on LinkedIn**
+   (self-serve; grants `w_member_social`). Some are approved instantly; others
+   go through review. **Sign In with LinkedIn using OpenID Connect** (self-serve,
+   `openid profile`) is optional: it lets the `members` module look up your
+   person URN itself.
 3. On the **Auth** tab, add the redirect URL `http://localhost:8765/callback`
    (or your own; see `--redirect-uri`).
 4. Your LinkedIn member needs a role on each ad account (Viewer to read, Campaign
@@ -205,6 +236,7 @@ export LINKEDIN_CLIENT_ID=... LINKEDIN_CLIENT_SECRET=...
 uvx --from "linkedin-marketing @ git+https://github.com/BenA-SA/linkedin-marketing" \
     linkedin-marketing-token --modules ads,reporting,ad_library
 # --scopes "r_ads r_ads_reporting"   explicit scopes instead of module presets
+# --extra-scopes "openid profile"    add scopes no module owns to the presets
 # --read-only-scopes                 only the modules' read scopes
 # --paste                            no listener; paste the redirected URL instead
 ```
@@ -212,6 +244,18 @@ uvx --from "linkedin-marketing @ git+https://github.com/BenA-SA/linkedin-marketi
 Store the token in your secret manager as `LINKEDIN_REFRESH_TOKEN`. LinkedIn
 may revoke a member's older tokens for an app when a new consent asks for a
 different scope set, so mint one token that covers every module you use.
+
+> **Adding a product later means re-consenting to everything.** LinkedIn issues
+> one token per consent and a new consent replaces the older tokens, so when you
+> add Share on LinkedIn, mint again with **all** the modules you already use plus
+> `members`, never `members` alone, or the other modules lose their scopes:
+>
+> ```bash
+> linkedin-marketing-token --modules ads,reporting,ad_library,leads,conversions,audiences,members \
+>     --extra-scopes "openid profile"   # only if the app has the OpenID Connect product
+> ```
+>
+> then replace `LINKEDIN_REFRESH_TOKEN` everywhere it is stored.
 Programmatic refresh tokens must be enabled for your app; if LinkedIn doesn't
 issue one, use the access token instead.
 
@@ -230,6 +274,7 @@ Configuration is read from environment variables only. You can also pass
 | `LINKEDIN_ALLOWED_AD_ACCOUNT_IDS` | none (no restriction) | comma list; everything else is refused, reads included |
 | `LINKEDIN_ALLOWED_ORGANIZATION_IDS` | none (no restriction) | comma list for pages |
 | `LINKEDIN_MAX_DAILY_BUDGET` | none (budget writes refused) | cap for daily-budget changes, in the campaign currency |
+| `LINKEDIN_MEMBER_URN` | none (looked up) | `urn:li:person:<id>` of the token's member, the author of `members` posts. Without it the client tries `/v2/userinfo` (needs `openid profile`), then `/rest/adAccountUsers?q=authenticatedUser` (needs `r_ads`). |
 | `LINKEDIN_AUDIT_LOG` | `$XDG_STATE_HOME/linkedin-marketing/writes.jsonl` | JSONL log of confirmed writes |
 | `LINKEDIN_MAX_PAGES` | `20` | cap on pages any auto-paging call fetches |
 | `LINKEDIN_RETRY_AFTER_MAX_SECONDS` | `10` | on 429, wait and retry once if `Retry-After` is at most this; `0` disables |
@@ -264,12 +309,18 @@ whether you use Python or MCP.
    or Audiences writes don't end up in it.
 6. **Personal data.** Emails are SHA-256 hashed locally (lowercased, whitespace
    removed), so a plain email never leaves your machine.
-7. **Never deletes.** There are no delete, billing, create-campaign or
-   create-creative operations at all.
+7. **Almost never deletes.** There are no billing, create-campaign or
+   create-creative operations at all, and the only delete is a member deleting
+   their own post (`members`), which is a dry run by default like every write.
+8. **Uploads stay with LinkedIn.** Member image and document uploads send the
+   bearer token to the `uploadUrl` LinkedIn returns, so any upload URL that is
+   not `https://*.linkedin.com` is refused. Nothing is uploaded until the post
+   itself would be allowed (confirmed and not read-only), and the audit log
+   records upload paths without their signed query string.
 
 ## MCP server
 
-The server exposes one tool per library call for each enabled module (34 tools
+The server exposes one tool per library call for each enabled module (38 tools
 with every module on). Write tools are annotated as non-read-only, and their
 descriptions tell the model to show the dry run and only confirm once the user
 approves it. Experimental tools are labelled `[EXPERIMENTAL]`.
@@ -319,6 +370,7 @@ Avoid pasting tokens into config files.
 | audiences | `li_list_audiences`, `li_create_audience`\*, `li_update_audience_contacts`\*, `li_update_audience_companies`\* |
 | organizations | `li_list_my_organizations`, `li_list_organization_posts`, `li_post_engagement`, `li_organization_statistics`, `li_create_organization_post`\* |
 | events | `li_list_events` |
+| members | `li_get_member_urn`, `li_create_member_post`\*, `li_repost_as_member`\*, `li_delete_member_post`\* |
 
 \* write tool: dry run unless `confirm=True`.
 
@@ -358,7 +410,7 @@ beyond Ads.
 
 | Project | API | Language | Coverage | Writes | Library use | Licence |
 |---|---|---|---|---|---|---|
-| **this project** | official Marketing API | Python | Ads, Reporting, Ad Library, Lead Sync, Conversions, Audiences, Community, Events | dry run by default, read-only default, allow-lists, caps, audit log, no deletes | yes (library first) | MIT |
+| **this project** | official Marketing API | Python | Ads, Reporting, Ad Library, Lead Sync, Conversions, Audiences, Community, Events, Share on LinkedIn | dry run by default, read-only default, allow-lists, caps, audit log, deletes only your own posts | yes (library first) | MIT |
 | [stickerdaniel/linkedin-mcp-server](https://github.com/stickerdaniel/linkedin-mcp-server) | browser session (unofficial) | Python | profiles, companies, jobs, messages | n/a | no | Apache-2.0 |
 | [cesteral/mcp-open-advertising](https://github.com/cesteral/mcp-open-advertising) (`linkedin-mcp`) | official Marketing API | TypeScript | Ads CRUD, analytics, targeting, forecasts | generic create/update/**delete** | no | Apache-2.0 |
 | [danielpopamd/linkedin-ads-mcp](https://github.com/danielpopamd/linkedin-ads-mcp) | official Marketing API | TypeScript | Ads, analytics, demographics, conversions | create/update/**delete** | no | MIT |
@@ -410,6 +462,16 @@ pinned by tests, so a correction is a one-line change):
   LinkedIn's.
 - **Organizations:** the page-statistics docs flip which end of the time range is
   inclusive; social metadata lists `r_organization_social_feed` scopes.
+- **Share on LinkedIn (`members`):** the consumer page still documents the
+  legacy `/v2/ugcPosts`; this library uses the versioned `/rest/posts`, whose
+  page lists `w_member_social` for member authors. The member's person URN
+  normally comes from `/v2/userinfo`, which needs the separate OpenID Connect
+  product; the `adAccountUsers?q=authenticatedUser` fallback is documented as
+  analogous to `/me` but its `user` field has not been checked live. Reposting
+  (`reshareContext.parent`) is documented without an author restriction, but
+  only with organization examples. The 3,000-character limit is applied to the
+  text as sent, after escaping, which may be stricter than LinkedIn. Image
+  processing is not polled, because `w_member_social` cannot read `/rest/images`.
 
 ## Roadmap
 

@@ -13,7 +13,9 @@ The redirect URI must exactly match one on the app's Auth tab. Scopes come
 from ``--modules`` (each module's read and write scopes) unless ``--scopes``
 lists them explicitly. LinkedIn may revoke a member's older tokens for the
 app when a new consent asks for a different scope set, so mint one token
-covering every module you use.
+covering every module you use. ``--extra-scopes`` adds scopes no module
+owns, such as ``openid profile`` (lets the ``members`` module look up the
+member's person URN).
 
 Docs: https://learn.microsoft.com/linkedin/shared/authentication/authorization-code-flow
 """
@@ -149,6 +151,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--scopes", default="", help="Explicit space- or comma-separated scopes.")
     parser.add_argument(
+        "--extra-scopes",
+        default="",
+        help="Scopes to add to the module presets, e.g. 'openid profile' for the member URN.",
+    )
+    parser.add_argument(
         "--read-only-scopes", action="store_true", help="Request only the modules' read scopes."
     )
     parser.add_argument(
@@ -158,10 +165,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _split_scopes(raw: str) -> list[str]:
+    return [scope for scope in raw.replace(",", " ").split() if scope]
+
+
 def _scopes(args: argparse.Namespace) -> list[str]:
     if args.scopes.strip():
-        return [s for s in args.scopes.replace(",", " ").split() if s]
-    return scopes_for(parse_modules(args.modules), include_writes=not args.read_only_scopes)
+        return _split_scopes(args.scopes)
+    scopes = scopes_for(parse_modules(args.modules), include_writes=not args.read_only_scopes)
+    extra = [scope for scope in _split_scopes(args.extra_scopes) if scope not in scopes]
+    return [*scopes, *extra]
 
 
 def _receive_query(args: argparse.Namespace) -> str:

@@ -15,8 +15,9 @@ no business in a local log file.
 The allow-lists apply to reads as well as writes, so a misconfigured agent
 cannot even look at an account or page outside them.
 
-There are deliberately no delete operations, no billing operations, and no
-create-campaign or create-creative operations anywhere in this library.
+There are deliberately no billing operations and no create-campaign or
+create-creative operations anywhere in this library. The one delete is a
+member deleting their own post (``members`` module), dry run by default.
 """
 
 from __future__ import annotations
@@ -109,20 +110,28 @@ class Guard:
             )
         return resolved
 
+    def require_writable(self, action: str, **target) -> None:
+        """Refuse a confirmed write while read-only mode is on.
+
+        ``execute`` calls this itself; multi-step writes (upload, then post)
+        call it first so nothing is uploaded when the post would be refused.
+        """
+        if self.settings.read_only:
+            raise WriteRefusedError(
+                "read_only_mode",
+                action,
+                "LINKEDIN_READ_ONLY is on (the default). Set it to false to allow "
+                "confirmed writes.",
+                **target,
+            )
+
     def execute(self, plan: WritePlan, confirm: bool) -> WriteResult:
         """Return the dry run, refuse in read-only mode, or send and audit."""
         if plan.is_noop:
             return self._result(plan, True, "no_change: already in the requested state")
         if not confirm:
             return self._result(plan, True, self._dry_run_message())
-        if self.settings.read_only:
-            raise WriteRefusedError(
-                "read_only_mode",
-                plan.action,
-                "LINKEDIN_READ_ONLY is on (the default). Set it to false to allow "
-                "confirmed writes.",
-                **plan.target,
-            )
+        self.require_writable(plan.action, **plan.target)
         self._audit("attempted", plan)
         try:
             response = self._send(plan.request)

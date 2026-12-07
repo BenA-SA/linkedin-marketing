@@ -22,6 +22,10 @@ Environment variables (all optional except credentials):
 ``LINKEDIN_MAX_DAILY_BUDGET``
     Upper bound for daily-budget writes, in the campaign's currency. Budget
     writes are refused while it is unset.
+``LINKEDIN_MEMBER_URN``
+    ``urn:li:person:{id}`` of the token's member, used as the author of member
+    posts (``members`` module). Optional: without it the client asks
+    LinkedIn (``/v2/userinfo``, then ``/adAccountUsers?q=authenticatedUser``).
 ``LINKEDIN_AUDIT_LOG``
     JSONL file for confirmed writes. Default
     ``$XDG_STATE_HOME/linkedin-marketing/writes.jsonl``.
@@ -35,6 +39,7 @@ Environment variables (all optional except credentials):
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -51,6 +56,7 @@ TOKEN_URL = "https://www.linkedin.com/oauth/v2/accessToken"
 AUTHORIZE_URL = "https://www.linkedin.com/oauth/v2/authorization"
 _TRUE_WORDS = frozenset({"1", "true", "yes", "on"})
 _FALSE_WORDS = frozenset({"0", "false", "no", "off"})
+PERSON_URN = re.compile(r"urn:li:person:[A-Za-z0-9_-]+")
 
 
 def default_audit_log() -> Path:
@@ -92,6 +98,14 @@ def parse_decimal(raw: str, env_name: str) -> Decimal | None:
     return value
 
 
+def parse_member_urn(raw: str) -> str:
+    """A ``urn:li:person:{id}``, or ``""`` when blank."""
+    value = raw.strip()
+    if value and not PERSON_URN.fullmatch(value):
+        raise ConfigError(["LINKEDIN_MEMBER_URN"], "Use the form urn:li:person:AbC123xYz.")
+    return value
+
+
 def parse_modules(raw: str | Iterable[str]) -> tuple[str, ...]:
     """Validated module names; ``all`` enables every module."""
     names = raw.split(",") if isinstance(raw, str) else list(raw)
@@ -121,12 +135,14 @@ class Settings:
     allowed_ad_account_ids: tuple[int, ...] = ()
     allowed_organization_ids: tuple[int, ...] = ()
     max_daily_budget: Decimal | None = None
+    member_urn: str = ""
     audit_log_path: Path = field(default_factory=default_audit_log)
     max_pages: int = DEFAULT_MAX_PAGES
     retry_after_max_seconds: float = DEFAULT_RETRY_AFTER_MAX_SECONDS
 
     def __post_init__(self):
         object.__setattr__(self, "modules", parse_modules(self.modules))
+        object.__setattr__(self, "member_urn", parse_member_urn(self.member_urn))
 
     @property
     def uses_refresh_token(self) -> bool:
@@ -178,6 +194,7 @@ class Settings:
             max_daily_budget=parse_decimal(
                 env.get("LINKEDIN_MAX_DAILY_BUDGET", ""), "LINKEDIN_MAX_DAILY_BUDGET"
             ),
+            member_urn=env.get("LINKEDIN_MEMBER_URN", ""),
             audit_log_path=Path(audit) if audit else default_audit_log(),
             max_pages=_parse_max_pages(max_pages),
             retry_after_max_seconds=_parse_seconds(

@@ -4,6 +4,7 @@
     client.ads.campaigns.list(123456789)
     client.reporting.analytics(123456789, start=date(2026, 10, 1))
     client.ad_library.search(keyword="data analytics", countries=["GB"])
+    client.members.create_post("Hello", images=["chart.png"])  # dry run
 
 Touching a module that is not enabled raises ``ModuleDisabledError`` before
 any request is made. Use the client as a context manager (or call
@@ -22,6 +23,7 @@ from linkedin_marketing.resources.audiences import Audiences
 from linkedin_marketing.resources.conversions import Conversions
 from linkedin_marketing.resources.events import Events
 from linkedin_marketing.resources.leads import Leads
+from linkedin_marketing.resources.members import Members
 from linkedin_marketing.resources.organizations import Organizations
 from linkedin_marketing.resources.reporting import Reporting
 from linkedin_marketing.safety import Guard
@@ -58,6 +60,7 @@ class LinkedInClient:
         self._audiences = Audiences(self.transport, self.guard)
         self._organizations = Organizations(self.transport, self.guard)
         self._events = Events(self.transport, self.guard)
+        self._members = Members(self.transport, self.guard)
 
     @classmethod
     def from_env(cls) -> LinkedInClient:
@@ -98,6 +101,10 @@ class LinkedInClient:
     @property
     def events(self) -> Events:
         return self._module("events", self._events)
+
+    @property
+    def members(self) -> Members:
+        return self._module("members", self._members)
 
     def close(self) -> None:
         if self._owns_http:

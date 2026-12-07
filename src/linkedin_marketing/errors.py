@@ -252,7 +252,9 @@ class WriteRefusedError(LinkedInError):
     ``status_not_allowed``, ``current_status_not_switchable``,
     ``not_in_account``, ``budget_not_positive``, ``budget_over_cap``,
     ``no_budget_cap``, ``no_daily_budget``, ``batch_too_large``,
-    ``invalid_input``, ``rule_disabled``, ``version_too_old``.
+    ``invalid_input``, ``rule_disabled``, ``version_too_old``,
+    ``file_not_found``, ``file_too_large``, ``unsupported_file_type``,
+    ``untrusted_upload_url``.
     """
 
     def __init__(self, reason: str, action: str, detail: str, **context):
@@ -277,3 +279,22 @@ class CampaignNotInAccountError(LinkedInError):
         )
         self.account_id = account_id
         self.campaign_ids = campaign_ids
+
+
+class MemberUrnNotResolvedError(LinkedInError):
+    """The member's ``urn:li:person:`` could not be found, so no author for a post.
+
+    ``attempts`` maps each source tried (``userinfo``, ``adAccountUsers``) to
+    why it gave nothing, for example the ``AuthError`` class and status when
+    the token lacks ``openid``/``profile`` or ``r_ads``.
+    """
+
+    def __init__(self, attempts: dict[str, str]):
+        tried = "; ".join(f"{source}: {reason}" for source, reason in attempts.items())
+        super().__init__(
+            "Could not find the member's person URN to author the post. Set "
+            "LINKEDIN_MEMBER_URN=urn:li:person:<id>, or mint the token with the "
+            f"'openid profile' scopes (Sign In with LinkedIn using OpenID Connect). Tried: {tried}",
+            attempts=attempts,
+        )
+        self.attempts = attempts

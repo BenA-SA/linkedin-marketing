@@ -703,6 +703,94 @@ def register_events(server, get_client: ClientFactory) -> None:
     _add(server, li_list_events, description=note + "LinkedIn Events organised by a page.")
 
 
+def register_members(server, get_client: ClientFactory) -> None:
+    """Share on LinkedIn: the authenticated member's own posts."""
+    note = _experimental("members")
+    files_note = (
+        " Image and document arguments are local file paths on the machine running "
+        "this server; they are uploaded only on a confirmed call. LinkedIn cannot "
+        "schedule posts: a confirmed post goes live at once."
+    )
+
+    def li_get_member_urn() -> dict:
+        return get_client().members.whoami()
+
+    def li_create_member_post(
+        text: str,
+        visibility: Literal["PUBLIC", "CONNECTIONS"] = "PUBLIC",
+        link_url: str | None = None,
+        link_title: str | None = None,
+        link_description: str | None = None,
+        link_thumbnail_path: str | None = None,
+        image_paths: list[str] | None = None,
+        image_alt_texts: list[str] | None = None,
+        document_path: str | None = None,
+        document_title: str | None = None,
+        escape: bool = True,
+        confirm: bool = False,
+    ) -> dict:
+        result = get_client().members.create_post(
+            text,
+            visibility,
+            link_url=link_url,
+            link_title=link_title,
+            link_description=link_description,
+            link_thumbnail=link_thumbnail_path,
+            images=image_paths or [],
+            image_alt_texts=image_alt_texts or [],
+            document=document_path,
+            document_title=document_title,
+            escape=escape,
+            confirm=confirm,
+        )
+        return result.to_dict()
+
+    def li_repost_as_member(
+        post_urn: str,
+        text: str,
+        visibility: Literal["PUBLIC", "CONNECTIONS"] = "PUBLIC",
+        escape: bool = True,
+        confirm: bool = False,
+    ) -> dict:
+        result = get_client().members.repost(post_urn, text, visibility, escape, confirm)
+        return result.to_dict()
+
+    def li_delete_member_post(post_urn: str, confirm: bool = False) -> dict:
+        return get_client().members.delete_post(post_urn, confirm).to_dict()
+
+    _add(
+        server,
+        li_get_member_urn,
+        description=note + "The authenticated member's urn:li:person URN and where it came from.",
+    )
+    _add(
+        server,
+        li_create_member_post,
+        write=True,
+        description=note
+        + "Publish a post on the member's own profile (not a page): text, plus at most one "
+        "of a link (title, description, thumbnail image), one image, 2-20 images, or a "
+        "document (PDF/PPT(X)/DOC(X), shown as a carousel). escape=True posts reserved "
+        "characters such as # and @ literally." + files_note + WRITE_NOTE,
+    )
+    _add(
+        server,
+        li_repost_as_member,
+        write=True,
+        description=note
+        + "Repost a post (e.g. a page's urn:li:share or urn:li:ugcPost) to the member's "
+        "profile with their commentary." + WRITE_NOTE,
+    )
+    _add(
+        server,
+        li_delete_member_post,
+        write=True,
+        description=note
+        + "PERMANENTLY delete one of the member's own posts by URN. Cannot be undone."
+        + WRITE_NOTE,
+    )
+
+
 REGISTRARS = {
     "ads": register_ads,
     "reporting": register_reporting,
@@ -712,4 +800,5 @@ REGISTRARS = {
     "audiences": register_audiences,
     "organizations": register_organizations,
     "events": register_events,
+    "members": register_members,
 }

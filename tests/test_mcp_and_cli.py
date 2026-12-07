@@ -71,8 +71,9 @@ class TestServer:
             "li_update_audience_contacts",
             "li_create_organization_post",
             "li_list_events",
+            "li_create_member_post",
         } <= names
-        assert not any("delete" in name for name in names)
+        assert {name for name in names if "delete" in name} == {"li_delete_member_post"}
 
     def test_write_tools_are_annotated_and_described(self, tmp_path):
         server = build_server(make_settings(tmp_path), lambda: None)
@@ -256,6 +257,13 @@ class TestMintToken:
             "r_marketing_leadgen_automation"
         ]
         assert _scopes(_parse_args(["--scopes", "a, b"])) == ["a", "b"]
+        assert _scopes(
+            _parse_args(["--modules", "members", "--extra-scopes", "openid profile"])
+        ) == [
+            "w_member_social",
+            "openid",
+            "profile",
+        ]
 
     def test_code_from_query(self):
         assert code_from_query("code=abc&state=st", "st") == "abc"
