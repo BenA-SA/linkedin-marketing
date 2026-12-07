@@ -98,6 +98,14 @@ MODULES: dict[str, Module] = {
             f"{_DOCS}/community-management/community-management-overview",
         ),
         Module(
+            "members",
+            "Share on LinkedIn",
+            (),
+            ("w_member_social",),
+            "experimental",
+            "https://learn.microsoft.com/linkedin/consumer/integrations/self-serve/share-on-linkedin",
+        ),
+        Module(
             "events",
             "Events Management API",
             ("r_events",),

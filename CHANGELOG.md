@@ -6,6 +6,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `members` module (experimental) for the self-serve **Share on LinkedIn**
+  product (`w_member_social`): post on the authenticated member's own profile
+  through the versioned `POST /rest/posts`, to `PUBLIC` or `CONNECTIONS`, with
+  text, a link (title, description, uploaded thumbnail), one image, 2-20 images,
+  or a PDF/PPT(X)/DOC(X) document; repost a post with commentary
+  (`reshareContext`); delete the member's own post. Images and documents go
+  through `initializeUpload` and a `PUT` to LinkedIn's `uploadUrl`, only on a
+  confirmed, writable call. Files are checked first (type by extension and
+  signature, document size, image count, alt-text length).
+- `client.members.whoami()` finds the member's person URN from
+  `LINKEDIN_MEMBER_URN`, `/v2/userinfo` (`openid profile`) or
+  `/rest/adAccountUsers?q=authenticatedUser` (`r_ads`), and raises
+  `MemberUrnNotResolvedError` naming each attempt when none works.
+- MCP tools `li_get_member_urn`, `li_create_member_post`, `li_repost_as_member`
+  and `li_delete_member_post` (38 tools with every module on).
+- `linkedin-marketing-token --extra-scopes` adds scopes no module owns (for
+  example `openid profile`) to the module presets.
+- `Guard.require_writable` lets multi-step writes refuse read-only mode before
+  their first request; `Request` can carry a binary body, an absolute base URL
+  and unversioned headers.
+- `WriteRefusedError` reasons `file_not_found`, `file_too_large`,
+  `unsupported_file_type` and `untrusted_upload_url`.
+
+### Changed
+- The library now has one delete operation: a member deleting their own post,
+  a dry run by default like every write.
+
 ### Fixed
 - MCP: tool failures now reach the model with their message. The mcp SDK 2.x
   masks any exception that is not a `ToolError` as "Error executing tool

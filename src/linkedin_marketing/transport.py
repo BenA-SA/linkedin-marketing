@@ -13,6 +13,7 @@ at ``Settings.max_pages`` so no call can loop unboundedly.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import time
 from collections.abc import Callable, Iterator
@@ -39,32 +40,47 @@ _UNAUTHORISED_HINT = (
 
 @dataclass(frozen=True)
 class Request:
-    """A fully shaped API call, minus the ``Authorization`` header."""
+    """A fully shaped API call, minus the ``Authorization`` header.
+
+    ``base_url`` defaults to the versioned ``/rest`` root. Calls outside it
+    (``/v2/userinfo``, a media ``uploadUrl``) set their own base and
+    ``versioned=False``, which drops the ``LinkedIn-Version`` and Rest.li
+    headers. ``content`` carries a binary upload body; dry runs and the audit
+    log only ever show its size.
+    """
 
     method: str
     path: str
     query: tuple[tuple[str, str], ...] = ()
     json: dict | None = None
     headers: dict[str, str] = field(default_factory=dict)
+    content: bytes | None = field(default=None, repr=False)
+    base_url: str = ""
+    versioned: bool = True
 
     def with_query(self, *extra: tuple[str, str]) -> Request:
-        return Request(self.method, self.path, (*self.query, *extra), self.json, self.headers)
+        return dataclasses.replace(self, query=(*self.query, *extra))
 
     @property
     def url(self) -> str:
-        url = f"{API_ROOT}{self.path}"
+        url = f"{self.base_url or API_ROOT}{self.path}"
         return f"{url}?{restli.build_query(self.query)}" if self.query else url
 
+    def protocol_headers(self, api_version: str) -> dict[str, str]:
+        """The versioning headers this call carries (none for unversioned calls)."""
+        if not self.versioned:
+            return {}
+        return {"LinkedIn-Version": api_version, "X-Restli-Protocol-Version": PROTOCOL_VERSION}
+
     def describe(self, api_version: str) -> dict:
-        """The request as a dict a human can review (no token)."""
-        headers = {
-            "LinkedIn-Version": api_version,
-            "X-Restli-Protocol-Version": PROTOCOL_VERSION,
-            **self.headers,
-        }
+        """The request as a dict a human can review (no token, no binary body)."""
+        headers = {**self.protocol_headers(api_version), **self.headers}
         if self.json is not None:
             headers["Content-Type"] = "application/json"
-        return {"method": self.method, "url": self.url, "headers": headers, "json": self.json}
+        described = {"method": self.method, "url": self.url, "headers": headers, "json": self.json}
+        if self.content is not None:
+            described["content"] = f"<{len(self.content)} bytes>"
+        return described
 
 
 @dataclass(frozen=True)
@@ -144,13 +160,11 @@ class Transport:
                 return
 
     def _headers(self, request: Request) -> dict:
-        headers = {
+        return {
             "Authorization": f"Bearer {self._tokens.access_token()}",
-            "LinkedIn-Version": self.settings.api_version,
-            "X-Restli-Protocol-Version": PROTOCOL_VERSION,
+            **request.protocol_headers(self.settings.api_version),
             **request.headers,
         }
-        return headers
 
     def _send_once(self, request: Request) -> httpx.Response:
         try:
@@ -158,6 +172,7 @@ class Transport:
                 request.method,
                 request.url,
                 json=request.json,
+                content=request.content,
                 headers=self._headers(request),
             )
         except httpx.HTTPError as exc:

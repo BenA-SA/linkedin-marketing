@@ -100,7 +100,7 @@ class TestSettings:
         assert caught.value.names == [name]
 
     def test_all_modules(self):
-        assert len(Settings(modules=("all",)).modules) == 8
+        assert len(Settings(modules=("all",)).modules) == 9
 
     def test_secrets_not_in_repr(self):
         settings = Settings(client_secret="s3cret", refresh_token="r3fresh", access_token="a3ccess")
