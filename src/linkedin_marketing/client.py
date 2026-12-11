@@ -46,6 +46,7 @@ class LinkedInClient:
             self.settings, self._http, TokenProvider(self.settings, self._http)
         )
         self.guard = Guard(self.settings, self.transport.send)
+        organizations_transport, organizations_guard = self._organizations_wiring()
         self._ads = Ads(self.transport, self.guard)
         self._reporting = Reporting(
             self.transport,
@@ -58,9 +59,22 @@ class LinkedInClient:
         self._leads = Leads(self.transport, self.guard)
         self._conversions = Conversions(self.transport, self.guard, self._ads.campaigns)
         self._audiences = Audiences(self.transport, self.guard)
-        self._organizations = Organizations(self.transport, self.guard)
+        self._organizations = Organizations(organizations_transport, organizations_guard)
         self._events = Events(self.transport, self.guard)
         self._members = Members(self.transport, self.guard)
+
+    def _organizations_wiring(self) -> tuple[Transport, Guard]:
+        """The transport and guard for page calls: the shared ones, or the second app's.
+
+        A separate organizations app gets its own token provider, so its token
+        is never sent on an ads call and vice versa. The guard is separate too
+        because it sends confirmed writes through its transport.
+        """
+        if not self.settings.has_organizations_app:
+            return self.transport, self.guard
+        settings = self.settings.for_organizations()
+        transport = Transport(settings, self._http, TokenProvider(settings, self._http))
+        return transport, Guard(settings, transport.send)
 
     @classmethod
     def from_env(cls) -> LinkedInClient:

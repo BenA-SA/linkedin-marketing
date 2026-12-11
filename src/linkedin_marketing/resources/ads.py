@@ -5,10 +5,13 @@ Campaign group, campaign and creative paths are nested under
 ``/adAccounts/{id}/`` (since 202305), so LinkedIn also scopes them to that
 account server-side, on top of the local allow-list check.
 
-Writes are limited on purpose: pausing/resuming a campaign or campaign group
-and changing a campaign's daily budget. Creating campaigns or creatives is
-excluded (a mistake there spends money on a live audience); build those in
-Campaign Manager. Nothing here deletes.
+Writes are limited on purpose: pausing/resuming a campaign or campaign group,
+changing a campaign's daily budget, and sponsoring an existing post into an
+existing campaign. Sponsoring only *references* a post that is already
+published, so it cannot invent ad copy, targeting or budget; the campaign's
+own budget caps the spend. Creating campaigns, or creatives with new content,
+stays excluded (a mistake there spends money on a live audience); build those
+in Campaign Manager. Nothing here deletes.
 
 Docs (LinkedIn-Version 202610):
 https://learn.microsoft.com/linkedin/marketing/integrations/ads/account-structure/create-and-manage-accounts
@@ -16,10 +19,12 @@ https://learn.microsoft.com/linkedin/marketing/integrations/ads/account-structur
 https://learn.microsoft.com/linkedin/marketing/integrations/ads/account-structure/create-and-manage-campaign-groups
 https://learn.microsoft.com/linkedin/marketing/integrations/ads/account-structure/create-and-manage-campaigns
 https://learn.microsoft.com/linkedin/marketing/integrations/ads/account-structure/create-and-manage-creatives
+https://learn.microsoft.com/linkedin/marketing/integrations/ads/advertising-targeting/version/sponsored-content
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator
 from decimal import Decimal, InvalidOperation
 
@@ -47,6 +52,14 @@ DEFAULT_CAMPAIGN_STATUSES = ("ACTIVE", "PAUSED", "DRAFT", "COMPLETED")
 ALL_CAMPAIGN_STATUSES = ("ACTIVE", "PAUSED", "DRAFT", "COMPLETED", "ARCHIVED", "CANCELED")
 DEFAULT_CREATIVE_STATUSES = ("ACTIVE", "PAUSED", "DRAFT")
 SWITCHABLE_STATUSES = ("ACTIVE", "PAUSED")
+SPONSORABLE_CAMPAIGN_STATUSES = ("ACTIVE", "PAUSED", "DRAFT")
+SPONSORABLE_CAMPAIGN_TYPES = ("SPONSORED_UPDATES",)
+LIVE_CREATIVE_STATUSES = ("ACTIVE", "PAUSED", "DRAFT")
+POST_URN = re.compile(r"urn:li:(share|ugcPost):[0-9]+")
+SPONSOR_WARNING = (
+    "This adds the post as an ad. If the campaign is ACTIVE and the creative is "
+    "ACTIVE, it can start spending the campaign's budget once LinkedIn approves it."
+)
 _PARTIAL_UPDATE = {"X-RestLi-Method": "PARTIAL_UPDATE"}
 
 
@@ -318,7 +331,11 @@ class Campaigns(Resource):
 
 
 class Creatives(Resource):
-    """Creatives (ads). Read-only: creating ads is excluded on purpose."""
+    """Creatives (ads). The one write sponsors an existing post; nothing else is created."""
+
+    def __init__(self, transport: Transport, guard: Guard, campaigns: Campaigns):
+        super().__init__(transport, guard)
+        self._campaigns = campaigns
 
     def _path(self, account_id: int) -> str:
         return f"/adAccounts/{self._guard.check_account(account_id)}/creatives"
@@ -357,6 +374,103 @@ class Creatives(Resource):
         key = restli.encode(restli.creative_urn(int(creative_id)))
         return Creative.from_api(self._transport.get(f"{self._path(account_id)}/{key}"))
 
+    def sponsor_post(
+        self,
+        account_id: int,
+        campaign_id: int,
+        post_urn: str,
+        intended_status: str = "ACTIVE",
+        name: str | None = None,
+        confirm: bool = False,
+    ) -> WriteResult:
+        """Add an existing page post to a campaign as a new creative. Dry run by default.
+
+        ``POST /adAccounts/{id}/creatives`` with ``content.reference`` set to
+        the post's ``urn:li:share`` or ``urn:li:ugcPost``. Refused before any
+        write when the campaign is in another account, has ended, is not a
+        Sponsored Content campaign, or already runs this post. The new
+        creative's id comes back as ``created_id``.
+        """
+        action = "sponsor_post"
+        post_urn = _require_post_urn(post_urn, action)
+        status = require_choice(intended_status, SWITCHABLE_STATUSES, action, "intended_status")
+        campaign = self._campaigns._owned(account_id, campaign_id, action)
+        _require_sponsorable(campaign, action)
+        self._refuse_duplicate(account_id, campaign, post_urn, action)
+        body: dict = {
+            "campaign": restli.campaign_urn(campaign.id),
+            "content": {"reference": post_urn},
+            "intendedStatus": status,
+        }
+        if name:
+            body["name"] = name
+        daily = campaign.daily_budget
+        plan = WritePlan(
+            action=action,
+            request=Request("POST", self._path(account_id), json=body),
+            target={
+                "account_id": int(account_id),
+                "campaign_id": campaign.id,
+                "post_urn": post_urn,
+            },
+            summary={
+                "campaign_name": campaign.name,
+                "campaign_status": campaign.status,
+                "daily_budget": f"{to_money(daily.amount)} {daily.currency}" if daily else None,
+                "creative_status": status,
+            },
+            warning=SPONSOR_WARNING,
+        )
+        return self._guard.execute(plan, confirm)
+
+    def _refuse_duplicate(
+        self, account_id: int, campaign: Campaign, post_urn: str, action: str
+    ) -> None:
+        for creative in self.iter(account_id, [campaign.id], LIVE_CREATIVE_STATUSES):
+            if creative.content_reference == post_urn:
+                raise WriteRefusedError(
+                    "already_sponsored",
+                    action,
+                    f"post is already creative {creative.id} in campaign {campaign.id}",
+                    campaign_id=campaign.id,
+                    creative_id=creative.id,
+                    post_urn=post_urn,
+                )
+
+
+def _require_post_urn(post_urn: str, action: str) -> str:
+    cleaned = str(post_urn).strip()
+    if not POST_URN.fullmatch(cleaned):
+        raise WriteRefusedError(
+            "invalid_input",
+            action,
+            "post_urn must look like urn:li:share:123 or urn:li:ugcPost:123",
+            field="post_urn",
+        )
+    return cleaned
+
+
+def _require_sponsorable(campaign: Campaign, action: str) -> None:
+    """Refuse campaigns that have ended or cannot carry a sponsored post."""
+    if campaign.status not in SPONSORABLE_CAMPAIGN_STATUSES:
+        raise WriteRefusedError(
+            "campaign_not_sponsorable",
+            action,
+            f"campaign status is {campaign.status}; only "
+            f"{', '.join(SPONSORABLE_CAMPAIGN_STATUSES)} campaigns take new ads",
+            campaign_id=campaign.id,
+            status=campaign.status,
+        )
+    if campaign.type and campaign.type not in SPONSORABLE_CAMPAIGN_TYPES:
+        raise WriteRefusedError(
+            "campaign_not_sponsorable",
+            action,
+            f"campaign type is {campaign.type}; a post can only run in a "
+            "Sponsored Content (SPONSORED_UPDATES) campaign",
+            campaign_id=campaign.id,
+            campaign_type=campaign.type,
+        )
+
 
 class Ads:
     """The ``ads`` module: everything under the Advertising API product."""
@@ -365,7 +479,7 @@ class Ads:
         self.accounts = Accounts(transport, guard)
         self.campaign_groups = CampaignGroups(transport, guard)
         self.campaigns = Campaigns(transport, guard)
-        self.creatives = Creatives(transport, guard)
+        self.creatives = Creatives(transport, guard, self.campaigns)
         self.targeting = Targeting(transport, guard)
         self.previews = Previews(transport, guard)
         self.forecasting = Forecasting(transport, guard)

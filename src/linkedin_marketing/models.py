@@ -246,11 +246,26 @@ class Creative(Model):
             is_serving=raw.get("isServing"),
             serving_hold_reasons=list(raw.get("servingHoldReasons") or []),
             review_status=(raw.get("review") or {}).get("status"),
-            content_reference=(raw.get("content") or {}).get("reference"),
+            content_reference=creative_content_reference(raw.get("content") or {}),
             lead_form_id=urn_id(leadgen.get("destination")),
             created_at=epoch_ms_to_iso(raw.get("createdAt")),
             raw=raw,
         )
+
+
+def creative_content_reference(content: dict) -> str | None:
+    """The post (or other entity) a creative points at.
+
+    Create requests send ``content.reference``, but LinkedIn returns it nested
+    under the ad format, e.g. ``content.standardUpdateAd.reference`` for a
+    sponsored page post, so both shapes are read.
+    """
+    if content.get("reference"):
+        return content["reference"]
+    for format_body in content.values():
+        if isinstance(format_body, dict) and format_body.get("reference"):
+            return format_body["reference"]
+    return None
 
 
 @dataclass(frozen=True)

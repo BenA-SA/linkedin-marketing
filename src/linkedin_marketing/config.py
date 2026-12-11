@@ -9,6 +9,13 @@ Environment variables (all optional except credentials):
     Programmatic refresh-token auth (recommended).
 ``LINKEDIN_ACCESS_TOKEN``
     A ready access token instead (expires after about 60 days).
+``LINKEDIN_ORGANIZATIONS_CLIENT_ID``, ``LINKEDIN_ORGANIZATIONS_CLIENT_SECRET``,
+``LINKEDIN_ORGANIZATIONS_REFRESH_TOKEN``, ``LINKEDIN_ORGANIZATIONS_ACCESS_TOKEN``
+    Optional second app for the ``organizations`` module. LinkedIn only
+    grants the Community Management API to an app with no other product, so
+    page calls usually need their own app and token. When any of these is
+    set, ``organizations`` uses them and every other module keeps the
+    ``LINKEDIN_CLIENT_*`` app; when none is set, one app serves all modules.
 ``LINKEDIN_API_VERSION``
     ``LinkedIn-Version`` header, ``YYYYMM``. Default ``202610``.
 ``LINKEDIN_MODULES``
@@ -38,6 +45,7 @@ Environment variables (all optional except credentials):
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 from collections.abc import Iterable, Mapping
@@ -56,6 +64,7 @@ TOKEN_URL = "https://www.linkedin.com/oauth/v2/accessToken"
 AUTHORIZE_URL = "https://www.linkedin.com/oauth/v2/authorization"
 _TRUE_WORDS = frozenset({"1", "true", "yes", "on"})
 _FALSE_WORDS = frozenset({"0", "false", "no", "off"})
+ORGANIZATIONS_ENV_PREFIX = "LINKEDIN_ORGANIZATIONS_"
 PERSON_URN = re.compile(r"urn:li:person:[A-Za-z0-9_-]+")
 
 
@@ -136,6 +145,11 @@ class Settings:
     allowed_organization_ids: tuple[int, ...] = ()
     max_daily_budget: Decimal | None = None
     member_urn: str = ""
+    organizations_client_id: str = ""
+    organizations_client_secret: str = field(default="", repr=False)
+    organizations_refresh_token: str = field(default="", repr=False)
+    organizations_access_token: str = field(default="", repr=False)
+    credential_env_prefix: str = "LINKEDIN_"
     audit_log_path: Path = field(default_factory=default_audit_log)
     max_pages: int = DEFAULT_MAX_PAGES
     retry_after_max_seconds: float = DEFAULT_RETRY_AFTER_MAX_SECONDS
@@ -143,6 +157,35 @@ class Settings:
     def __post_init__(self):
         object.__setattr__(self, "modules", parse_modules(self.modules))
         object.__setattr__(self, "member_urn", parse_member_urn(self.member_urn))
+
+    @property
+    def has_organizations_app(self) -> bool:
+        """True when the ``organizations`` module has credentials of its own."""
+        return any(
+            (
+                self.organizations_client_id,
+                self.organizations_client_secret,
+                self.organizations_refresh_token,
+                self.organizations_access_token,
+            )
+        )
+
+    def for_organizations(self) -> Settings:
+        """These settings with the organizations app's credentials swapped in.
+
+        Allow-lists, read-only mode, paging and the audit log are shared; only
+        the app and token change. Without a separate app, ``self`` is returned.
+        """
+        if not self.has_organizations_app:
+            return self
+        return dataclasses.replace(
+            self,
+            client_id=self.organizations_client_id,
+            client_secret=self.organizations_client_secret,
+            refresh_token=self.organizations_refresh_token,
+            access_token=self.organizations_access_token,
+            credential_env_prefix=ORGANIZATIONS_ENV_PREFIX,
+        )
 
     @property
     def uses_refresh_token(self) -> bool:
@@ -153,14 +196,15 @@ class Settings:
         """Names (never values) of the credential settings still needed."""
         if self.access_token and not self.refresh_token:
             return []
+        prefix = self.credential_env_prefix
         named = {
-            "LINKEDIN_CLIENT_ID": self.client_id,
-            "LINKEDIN_CLIENT_SECRET": self.client_secret,
-            "LINKEDIN_REFRESH_TOKEN": self.refresh_token,
+            f"{prefix}CLIENT_ID": self.client_id,
+            f"{prefix}CLIENT_SECRET": self.client_secret,
+            f"{prefix}REFRESH_TOKEN": self.refresh_token,
         }
         missing = [name for name, value in named.items() if not value]
         if len(missing) == len(named):
-            return ["LINKEDIN_REFRESH_TOKEN (with CLIENT_ID/SECRET) or LINKEDIN_ACCESS_TOKEN"]
+            return [f"{prefix}REFRESH_TOKEN (with CLIENT_ID/SECRET) or {prefix}ACCESS_TOKEN"]
         return missing
 
     @classmethod
@@ -195,6 +239,10 @@ class Settings:
                 env.get("LINKEDIN_MAX_DAILY_BUDGET", ""), "LINKEDIN_MAX_DAILY_BUDGET"
             ),
             member_urn=env.get("LINKEDIN_MEMBER_URN", ""),
+            organizations_client_id=env.get("LINKEDIN_ORGANIZATIONS_CLIENT_ID", "").strip(),
+            organizations_client_secret=env.get("LINKEDIN_ORGANIZATIONS_CLIENT_SECRET", "").strip(),
+            organizations_refresh_token=env.get("LINKEDIN_ORGANIZATIONS_REFRESH_TOKEN", "").strip(),
+            organizations_access_token=env.get("LINKEDIN_ORGANIZATIONS_ACCESS_TOKEN", "").strip(),
             audit_log_path=Path(audit) if audit else default_audit_log(),
             max_pages=_parse_max_pages(max_pages),
             retry_after_max_seconds=_parse_seconds(

@@ -15,9 +15,10 @@ no business in a local log file.
 The allow-lists apply to reads as well as writes, so a misconfigured agent
 cannot even look at an account or page outside them.
 
-There are deliberately no billing operations and no create-campaign or
-create-creative operations anywhere in this library. The one delete is a
-member deleting their own post (``members`` module), dry run by default.
+There are deliberately no billing operations, no create-campaign operation,
+and no creative with new content anywhere in this library; the only creative
+write sponsors a post that is already published (``ads.creatives.sponsor_post``).
+The one delete is a member deleting their own post (``members`` module), dry run by default.
 """
 
 from __future__ import annotations
