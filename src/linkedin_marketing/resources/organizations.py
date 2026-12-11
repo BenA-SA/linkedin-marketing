@@ -1,11 +1,13 @@
 """Community Management: pages, posts, social metadata, statistics. EXPERIMENTAL.
 
-Needs the "Community Management API" product. Scopes: ``r_organization_social``
-(read posts), ``w_organization_social`` (post), ``r_organization_admin`` /
-``rw_organization_admin`` (page details and statistics; the statistics docs
-list only ``rw_organization_admin``). The member must be an ADMINISTRATOR
-(or a content role, for posting) on the page. Built from the docs; not yet
-verified against the live API.
+Needs the "Community Management API" product, which LinkedIn grants only to
+an app with no other product: set ``LINKEDIN_ORGANIZATIONS_*`` to give this
+module that app's credentials. Scopes: ``r_organization_social`` (read posts),
+``w_organization_social`` (post) and ``rw_organization_admin`` (page details
+and statistics). The Development tier does not offer ``r_organization_admin``,
+so it is not requested. The member must be an ADMINISTRATOR (or a content
+role, for posting) on the page. ``administered`` and ``posts`` were checked
+against the live API on 11 Dec 2026; the rest is built from the docs.
 
 Statistics windows: follower gains run from 12 months ago to 2 days ago
 (earlier starts are clamped); share statistics are organic only over a
@@ -127,6 +129,22 @@ class Organizations(Resource):
         )
         rows = self._transport.iter_offset(request, POSTS_PAGE_SIZE)
         return take((Post.from_api(raw) for raw in rows), limit)
+
+    def find_posts(
+        self, organization_id: int, contains: str = "", scan: int = 50, limit: int | None = 10
+    ) -> list[Post]:
+        """The page's recent posts whose text contains ``contains`` (case-insensitive).
+
+        Scans the ``scan`` most recently modified posts, since LinkedIn has no
+        text search on posts. A blank ``contains`` returns the newest posts.
+        """
+        needle = " ".join(contains.lower().split())
+        matches = (
+            post
+            for post in self.posts(organization_id, limit=scan)
+            if needle in " ".join(post.commentary.lower().split())
+        )
+        return take(matches, limit)
 
     def post(self, post_urn: str) -> Post:
         """``GET /posts/{encoded urn}`` (share or ugcPost URN)."""

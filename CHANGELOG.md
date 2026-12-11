@@ -7,6 +7,19 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `organizations` can run on its own app: `LINKEDIN_ORGANIZATIONS_CLIENT_ID`,
+  `_CLIENT_SECRET`, `_REFRESH_TOKEN` (or `_ACCESS_TOKEN`) give page calls a
+  separate token provider, transport and guard, because LinkedIn grants the
+  Community Management API only to an app with no other product. Without them,
+  one app serves every module as before.
+- `linkedin-marketing-token --app organizations` mints that app's token.
+- `ads.creatives.sponsor_post` (MCP `li_sponsor_post`) adds an existing page
+  post (`urn:li:share` / `urn:li:ugcPost`) to a Sponsored Content campaign as a
+  new ad: a dry run by default, refused for another account's campaign, an
+  ended campaign, a non-Sponsored-Content campaign, or a post the campaign
+  already runs. Checked live as a dry run against the real API.
+- `organizations.find_posts` (MCP `li_find_organization_posts`) finds a page's
+  post by words in its text among its recent posts.
 - `members` module (experimental) for the self-serve **Share on LinkedIn**
   product (`w_member_social`): post on the authenticated member's own profile
   through the versioned `POST /rest/posts`, to `PUBLIC` or `CONNECTIONS`, with
@@ -35,6 +48,12 @@ All notable changes to this project are documented here. The format follows
   a dry run by default like every write.
 
 ### Fixed
+- `Creative.content_reference` reads `content.standardUpdateAd.reference` (and
+  any other format's nested `reference`), where LinkedIn returns a sponsored
+  post's URN; it was always `None` for those ads.
+- The `organizations` module no longer asks for `r_organization_admin`, which
+  the Community Management Development tier does not offer, so minting its
+  token failed with `unauthorized_scope_error`.
 - MCP: tool failures now reach the model with their message. The mcp SDK 2.x
   masks any exception that is not a `ToolError` as "Error executing tool
   <name>", which hid every `LinkedInError` (a 403 on `li_set_campaign_status`

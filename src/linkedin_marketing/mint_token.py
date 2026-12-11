@@ -17,6 +17,11 @@ covering every module you use. ``--extra-scopes`` adds scopes no module
 owns, such as ``openid profile`` (lets the ``members`` module look up the
 member's person URN).
 
+``--app organizations`` mints for the separate Community Management app: it
+reads ``LINKEDIN_ORGANIZATIONS_CLIENT_ID`` / ``_CLIENT_SECRET``, requests the
+``organizations`` module's scopes unless ``--modules`` says otherwise, and
+names ``LINKEDIN_ORGANIZATIONS_REFRESH_TOKEN`` as the place to store it.
+
 Docs: https://learn.microsoft.com/linkedin/shared/authentication/authorization-code-flow
 """
 
@@ -33,12 +38,18 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
-from linkedin_marketing.config import AUTHORIZE_URL, TOKEN_URL, parse_modules
+from linkedin_marketing.config import (
+    AUTHORIZE_URL,
+    ORGANIZATIONS_ENV_PREFIX,
+    TOKEN_URL,
+    parse_modules,
+)
 from linkedin_marketing.modules import DEFAULT_MODULES, scopes_for
 
 DEFAULT_REDIRECT_URI = "http://localhost:8765/callback"
 CALLBACK_TIMEOUT_SECONDS = 300
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
+APP_ENV_PREFIXES = {"main": "LINKEDIN_", "organizations": ORGANIZATIONS_ENV_PREFIX}
 
 
 class MintError(Exception):
@@ -145,9 +156,17 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="Must exactly match a redirect URL on the app's Auth tab.",
     )
     parser.add_argument(
+        "--app",
+        choices=tuple(APP_ENV_PREFIXES),
+        default="main",
+        help="Which app's credentials to use: the main one, or the separate "
+        "Community Management app (LINKEDIN_ORGANIZATIONS_*).",
+    )
+    parser.add_argument(
         "--modules",
-        default=os.environ.get("LINKEDIN_MODULES", ",".join(DEFAULT_MODULES)),
-        help="Comma list of modules whose scopes to request (or 'all').",
+        default=None,
+        help="Comma list of modules whose scopes to request (or 'all'). Default: "
+        "LINKEDIN_MODULES or ads,reporting,ad_library; 'organizations' with --app organizations.",
     )
     parser.add_argument("--scopes", default="", help="Explicit space- or comma-separated scopes.")
     parser.add_argument(
@@ -169,10 +188,18 @@ def _split_scopes(raw: str) -> list[str]:
     return [scope for scope in raw.replace(",", " ").split() if scope]
 
 
+def _modules(args: argparse.Namespace) -> str:
+    if args.modules:
+        return args.modules
+    if args.app == "organizations":
+        return "organizations"
+    return os.environ.get("LINKEDIN_MODULES", ",".join(DEFAULT_MODULES))
+
+
 def _scopes(args: argparse.Namespace) -> list[str]:
     if args.scopes.strip():
         return _split_scopes(args.scopes)
-    scopes = scopes_for(parse_modules(args.modules), include_writes=not args.read_only_scopes)
+    scopes = scopes_for(parse_modules(_modules(args)), include_writes=not args.read_only_scopes)
     extra = [scope for scope in _split_scopes(args.extra_scopes) if scope not in scopes]
     return [*scopes, *extra]
 
@@ -187,10 +214,11 @@ def _receive_query(args: argparse.Namespace) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    client_id = os.environ.get("LINKEDIN_CLIENT_ID", "")
-    client_secret = os.environ.get("LINKEDIN_CLIENT_SECRET", "")
+    prefix = APP_ENV_PREFIXES[args.app]
+    client_id = os.environ.get(f"{prefix}CLIENT_ID", "")
+    client_secret = os.environ.get(f"{prefix}CLIENT_SECRET", "")
     if not client_id or not client_secret:
-        print("Set LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET first.", file=sys.stderr)
+        print(f"Set {prefix}CLIENT_ID and {prefix}CLIENT_SECRET first.", file=sys.stderr)
         return 1
     scopes = _scopes(args)
     state = secrets.token_urlsafe(24)
@@ -208,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     days = int(payload.get("refresh_token_expires_in", 0)) // 86400
     print(
         f"\nScopes granted: {payload.get('scope', '?')}. Refresh token expires in {days} days.\n"
-        "Store it in your secret manager as LINKEDIN_REFRESH_TOKEN, then clear this terminal:\n"
+        f"Store it in your secret manager as {prefix}REFRESH_TOKEN, then clear this terminal:\n"
     )
     print(payload["refresh_token"])
     return 0

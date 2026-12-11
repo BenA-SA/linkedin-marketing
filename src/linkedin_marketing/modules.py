@@ -1,9 +1,12 @@
 """The switchable modules: their OAuth scopes, LinkedIn product and test status.
 
 A module maps to one LinkedIn developer *product* your app must be approved
-for. Only enable the modules your app has; the client refuses to use the
-others (``ModuleDisabledError``) and the MCP server does not register their
-tools. ``mint-token`` uses ``scopes`` to request exactly what you enable.
+for. LinkedIn grants the Community Management API only to an app that has no
+other product, so ``organizations`` can run on its own app's credentials
+(``LINKEDIN_ORGANIZATIONS_*``, see ``config``). Only enable the modules your
+app has; the client refuses to use the others (``ModuleDisabledError``) and
+the MCP server does not register their tools. ``mint-token`` uses ``scopes``
+to request exactly what you enable.
 
 ``status`` is ``live-tested`` when the requests were verified against the
 real API, ``experimental`` when they are built from the documentation and
@@ -92,7 +95,7 @@ MODULES: dict[str, Module] = {
         Module(
             "organizations",
             "Community Management API",
-            ("r_organization_social", "r_organization_admin"),
+            ("r_organization_social",),
             ("w_organization_social", "rw_organization_admin"),
             "experimental",
             f"{_DOCS}/community-management/community-management-overview",

@@ -63,6 +63,25 @@ def _organization(client: LinkedInClient, organization_id: int | None) -> int:
     return allowed[0]
 
 
+def _post_preview(client: LinkedInClient, post_urn: str) -> dict | None:
+    """The post's author, date and opening text, when the organizations module can read it.
+
+    Best effort: the write's own checks never depend on it, so a missing
+    module or a failed lookup just leaves the preview out.
+    """
+    if "organizations" not in client.settings.modules:
+        return None
+    try:
+        post = client.organizations.post(post_urn)
+    except LinkedInError:
+        return None
+    return {
+        "author": post.author,
+        "published_at": post.published_at or post.created_at,
+        "text_start": post.commentary[:200],
+    }
+
+
 def _dicts(items) -> list[dict]:
     return [item.to_dict() for item in items]
 
@@ -243,11 +262,36 @@ def _register_ads_writes(server, get_client: ClientFactory) -> None:
             _account(client, account_id), campaign_id, daily_budget, confirm
         ).to_dict()
 
+    def li_sponsor_post(
+        campaign_id: int,
+        post_urn: str,
+        intended_status: Literal["ACTIVE", "PAUSED"] = "ACTIVE",
+        name: str | None = None,
+        confirm: bool = False,
+        account_id: int | None = None,
+    ) -> dict:
+        client = get_client()
+        result = client.ads.creatives.sponsor_post(
+            _account(client, account_id), campaign_id, post_urn, intended_status, name, confirm
+        ).to_dict()
+        preview = _post_preview(client, post_urn)
+        return {**result, "post": preview} if preview else result
+
     _add(
         server,
         li_set_campaign_status,
         write=True,
         description="Pause or resume one campaign (ACTIVE <-> PAUSED only)." + WRITE_NOTE,
+    )
+    _add(
+        server,
+        li_sponsor_post,
+        write=True,
+        description="Sponsor an existing page post: add it to a Sponsored Content campaign "
+        "(ad set) as a new ad. post_urn is the post's urn:li:share or urn:li:ugcPost (find "
+        "it with li_find_organization_posts). Refused when the post already runs in that "
+        "campaign or the campaign has ended. An ACTIVE ad in an ACTIVE campaign can spend "
+        "the campaign's budget once LinkedIn approves it." + WRITE_NOTE,
     )
     _add(
         server,
@@ -635,6 +679,15 @@ def register_organizations(server, get_client: ClientFactory) -> None:
         client = get_client()
         return _dicts(client.organizations.posts(_organization(client, organization_id), limit))
 
+    def li_find_organization_posts(
+        contains: str = "", organization_id: int | None = None, scan: int = 50, limit: int = 10
+    ) -> list[dict]:
+        client = get_client()
+        posts = client.organizations.find_posts(
+            _organization(client, organization_id), contains, scan, limit
+        )
+        return [_post_row(post) for post in posts]
+
     def li_post_engagement(post_urns: list[str]) -> dict:
         return get_client().organizations.social_metadata(post_urns)
 
@@ -672,6 +725,16 @@ def register_organizations(server, get_client: ClientFactory) -> None:
     _add(server, li_list_my_organizations, description=note + "Pages the member administers.")
     _add(server, li_list_organization_posts, description=note + "Recent posts by a page.")
     _add(
+        server,
+        li_find_organization_posts,
+        description=note
+        + "Find a page's post by words in its text (case-insensitive) among the `scan` most "
+        "recent posts; blank `contains` lists the newest. Returns each post's URN (what "
+        "li_sponsor_post needs), date and opening text. is_sponsored is only true for posts "
+        "created as ads; an organic post already running in a campaign still shows false, "
+        "so check li_list_creatives (content_reference) for that.",
+    )
+    _add(
         server, li_post_engagement, description=note + "Reaction and comment counts for post URNs."
     )
     _add(
@@ -686,6 +749,16 @@ def register_organizations(server, get_client: ClientFactory) -> None:
         write=True,
         description=note + "Publish a PUBLIC post as the page (text, optional link)." + WRITE_NOTE,
     )
+
+
+def _post_row(post) -> dict:
+    return {
+        "post_urn": post.id,
+        "published_at": post.published_at or post.created_at,
+        "text_start": post.commentary[:200],
+        "lifecycle_state": post.lifecycle_state,
+        "is_sponsored": post.is_sponsored,
+    }
 
 
 def register_events(server, get_client: ClientFactory) -> None:
