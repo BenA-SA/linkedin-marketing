@@ -23,6 +23,7 @@ from linkedin_marketing.errors import ConfigError, WriteRefusedError
 from linkedin_marketing.mcp.server import build_server
 from linkedin_marketing.mint_token import _modules, _parse_args, _scopes, main
 from linkedin_marketing.models import Creative
+from linkedin_marketing.resources.ads import post_content_kind
 
 POST_URN = "urn:li:share:7536171210544664576"
 UGC_URN = "urn:li:ugcPost:7536131600414281729"
@@ -65,6 +66,22 @@ def existing_creative(reference: str) -> dict:
 def mock_campaign_and_creatives(api, campaign: dict, creatives: list[dict]):
     route(api, "GET", CAMPAIGN_PATH, json=campaign)
     return route(api, "GET", CREATIVES_PATH, json={"elements": creatives, "metadata": {}})
+
+
+def image_post(urn: str, content: dict | None = None) -> dict:
+    """A page post as the Posts API returns it; single image unless ``content`` says otherwise."""
+    return {
+        "id": urn,
+        "author": f"urn:li:organization:{ORG_ID}",
+        "commentary": "A tip.",
+        "content": content if content is not None else {"media": {"id": "urn:li:image:C4E1"}},
+    }
+
+
+DOCUMENT_CONTENT = {"media": {"id": "urn:li:document:D4E1", "title": "A tip"}}
+MULTI_IMAGE_CONTENT = {
+    "multiImage": {"images": [{"id": "urn:li:image:A"}, {"id": "urn:li:image:B"}]}
+}
 
 
 def token_per_app(request: httpx.Request) -> httpx.Response:
@@ -305,6 +322,7 @@ class TestMcpTools:
 
     def test_sponsor_refusal_reaches_the_model(self, tmp_path, api):
         mock_campaign_and_creatives(api, campaign_body(), [existing_creative(POST_URN)])
+        route(api, "GET", "/posts/", json=image_post(POST_URN))
         settings = make_settings(tmp_path)
         client = LinkedInClient(settings, httpx.Client())
         server = build_server(settings, lambda: client)
@@ -351,3 +369,94 @@ class TestMintForOrganizationsApp:
         monkeypatch.delenv("LINKEDIN_ORGANIZATIONS_CLIENT_SECRET", raising=False)
         assert main(["--app", "organizations", "--no-browser", "--paste"]) == 1
         assert "LINKEDIN_ORGANIZATIONS_CLIENT_ID" in capsys.readouterr().err
+
+
+class TestPostKinds:
+    @pytest.mark.parametrize(
+        ("content", "kind"),
+        [
+            (DOCUMENT_CONTENT, "document"),
+            (MULTI_IMAGE_CONTENT, "multi_image"),
+            ({"media": {"id": "urn:li:image:C4E1"}}, "image"),
+            ({"media": {"id": "urn:li:video:C4E1"}}, "video"),
+            ({"article": {"source": "https://example.com"}}, "article"),
+            ({"poll": {"question": "?"}}, "poll"),
+            ({}, "text"),
+        ],
+    )
+    def test_post_content_kind(self, content, kind):
+        assert post_content_kind({"content": content}) == kind
+
+
+class TestSponsorByFormat:
+    def test_document_campaign_nests_reference_under_document_ad(self, client, api):
+        mock_campaign_and_creatives(
+            api, campaign_body(format="SPONSORED_UPDATE_NATIVE_DOCUMENT"), []
+        )
+        result = client.ads.creatives.sponsor_post(
+            ACCOUNT_ID, CAMPAIGN_ID, UGC_URN, post_kind="document"
+        )
+        assert result.request["json"]["content"] == {"documentAd": {"reference": UGC_URN}}
+        assert result.summary["campaign_format"] == "SPONSORED_UPDATE_NATIVE_DOCUMENT"
+
+    def test_image_campaign_keeps_plain_reference(self, client, api):
+        mock_campaign_and_creatives(api, campaign_body(format="STANDARD_UPDATE"), [])
+        result = client.ads.creatives.sponsor_post(
+            ACCOUNT_ID, CAMPAIGN_ID, POST_URN, post_kind="image"
+        )
+        assert result.request["json"]["content"] == {"reference": POST_URN}
+
+    def test_multi_image_post_refused_before_any_write(self, client, api):
+        mock_campaign_and_creatives(api, campaign_body(format="STANDARD_UPDATE"), [])
+        create = route(api, "POST", CREATIVES_PATH, status=201)
+        with pytest.raises(WriteRefusedError) as refused:
+            client.ads.creatives.sponsor_post(
+                ACCOUNT_ID, CAMPAIGN_ID, UGC_URN, post_kind="multi_image", confirm=True
+            )
+        assert refused.value.reason == "post_not_sponsorable"
+        assert not create.called
+
+    @pytest.mark.parametrize(
+        ("campaign_format", "post_kind"),
+        [
+            ("STANDARD_UPDATE", "document"),
+            ("SPONSORED_UPDATE_NATIVE_DOCUMENT", "image"),
+            ("SINGLE_VIDEO", "image"),
+        ],
+    )
+    def test_format_mismatch_refused(self, client, api, campaign_format, post_kind):
+        mock_campaign_and_creatives(api, campaign_body(format=campaign_format), [])
+        with pytest.raises(WriteRefusedError) as refused:
+            client.ads.creatives.sponsor_post(ACCOUNT_ID, CAMPAIGN_ID, UGC_URN, post_kind=post_kind)
+        assert refused.value.reason == "post_format_mismatch"
+        assert refused.value.context["campaign_format"] == campaign_format
+
+    def test_unknown_kind_is_left_to_linkedin(self, client, api):
+        mock_campaign_and_creatives(api, campaign_body(format="STANDARD_UPDATE"), [])
+        result = client.ads.creatives.sponsor_post(ACCOUNT_ID, CAMPAIGN_ID, POST_URN)
+        assert result.dry_run is True
+
+    def test_mcp_tool_reads_the_post_and_refuses_a_document_into_an_image_campaign(
+        self, tmp_path, api
+    ):
+        mock_campaign_and_creatives(api, campaign_body(format="STANDARD_UPDATE"), [])
+        route(api, "GET", "/posts/", json=image_post(UGC_URN, DOCUMENT_CONTENT))
+        settings = make_settings(tmp_path)
+        client = LinkedInClient(settings, httpx.Client())
+        server = build_server(settings, lambda: client)
+        text = tool_error_text(
+            server, "li_sponsor_post", {"campaign_id": CAMPAIGN_ID, "post_urn": UGC_URN}
+        )
+        assert "takes image / article / text posts (this post is: document)" in text
+
+    def test_mcp_tool_sends_document_shape_for_a_document_campaign(self, tmp_path, api):
+        mock_campaign_and_creatives(
+            api, campaign_body(format="SPONSORED_UPDATE_NATIVE_DOCUMENT"), []
+        )
+        route(api, "GET", "/posts/", json=image_post(UGC_URN, DOCUMENT_CONTENT))
+        settings = make_settings(tmp_path)
+        client = LinkedInClient(settings, httpx.Client())
+        server = build_server(settings, lambda: client)
+        payload = call(server, "li_sponsor_post", {"campaign_id": CAMPAIGN_ID, "post_urn": UGC_URN})
+        assert payload["request"]["json"]["content"] == {"documentAd": {"reference": UGC_URN}}
+        assert payload["post"]["kind"] == "document"

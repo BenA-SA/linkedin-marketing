@@ -16,6 +16,7 @@ from typing import Literal
 from linkedin_marketing.client import LinkedInClient
 from linkedin_marketing.errors import LinkedInError
 from linkedin_marketing.modules import MODULES
+from linkedin_marketing.resources.ads import post_content_kind
 from linkedin_marketing.resources.audiences import AudienceCompany, AudienceUser
 from linkedin_marketing.resources.conversions import ConversionEvent, ConversionRuleSpec
 
@@ -64,10 +65,10 @@ def _organization(client: LinkedInClient, organization_id: int | None) -> int:
 
 
 def _post_preview(client: LinkedInClient, post_urn: str) -> dict | None:
-    """The post's author, date and opening text, when the organizations module can read it.
+    """The post's author, date, opening text and kind, when the organizations module can read it.
 
-    Best effort: the write's own checks never depend on it, so a missing
-    module or a failed lookup just leaves the preview out.
+    Best effort: a missing module or a failed lookup leaves the preview out, and
+    then ``sponsor_post`` skips its post-kind check and LinkedIn decides.
     """
     if "organizations" not in client.settings.modules:
         return None
@@ -79,6 +80,7 @@ def _post_preview(client: LinkedInClient, post_urn: str) -> dict | None:
         "author": post.author,
         "published_at": post.published_at or post.created_at,
         "text_start": post.commentary[:200],
+        "kind": post_content_kind(post.raw),
     }
 
 
@@ -271,10 +273,16 @@ def _register_ads_writes(server, get_client: ClientFactory) -> None:
         account_id: int | None = None,
     ) -> dict:
         client = get_client()
-        result = client.ads.creatives.sponsor_post(
-            _account(client, account_id), campaign_id, post_urn, intended_status, name, confirm
-        ).to_dict()
         preview = _post_preview(client, post_urn)
+        result = client.ads.creatives.sponsor_post(
+            _account(client, account_id),
+            campaign_id,
+            post_urn,
+            intended_status,
+            name,
+            confirm,
+            post_kind=preview["kind"] if preview else None,
+        ).to_dict()
         return {**result, "post": preview} if preview else result
 
     _add(
@@ -289,8 +297,12 @@ def _register_ads_writes(server, get_client: ClientFactory) -> None:
         write=True,
         description="Sponsor an existing page post: add it to a Sponsored Content campaign "
         "(ad set) as a new ad. post_urn is the post's urn:li:share or urn:li:ugcPost (find "
-        "it with li_find_organization_posts). Refused when the post already runs in that "
-        "campaign or the campaign has ended. An ACTIVE ad in an ACTIVE campaign can spend "
+        "it with li_find_organization_posts). Each campaign takes one post type: single "
+        "image/article posts need a STANDARD_UPDATE campaign, PDF documents a "
+        "SPONSORED_UPDATE_NATIVE_DOCUMENT one, videos SINGLE_VIDEO; multi-image posts can't "
+        "be sponsored. With the organizations module on, a mismatch is refused in the dry "
+        "run. Also refused when the post already runs in that campaign or the campaign has "
+        "ended. An ACTIVE ad in an ACTIVE campaign can spend "
         "the campaign's budget once LinkedIn approves it." + WRITE_NOTE,
     )
     _add(
