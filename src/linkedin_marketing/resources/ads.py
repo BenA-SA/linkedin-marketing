@@ -54,6 +54,14 @@ DEFAULT_CREATIVE_STATUSES = ("ACTIVE", "PAUSED", "DRAFT")
 SWITCHABLE_STATUSES = ("ACTIVE", "PAUSED")
 SPONSORABLE_CAMPAIGN_STATUSES = ("ACTIVE", "PAUSED", "DRAFT")
 SPONSORABLE_CAMPAIGN_TYPES = ("SPONSORED_UPDATES",)
+DOCUMENT_CAMPAIGN_FORMAT = "SPONSORED_UPDATE_NATIVE_DOCUMENT"
+CAMPAIGN_FORMAT_POST_KINDS = {
+    "STANDARD_UPDATE": ("image", "article", "text"),
+    "SINGLE_VIDEO": ("video",),
+    DOCUMENT_CAMPAIGN_FORMAT: ("document",),
+    "CAROUSEL": ("carousel",),
+}
+UNSPONSORABLE_POST_KINDS = ("multi_image", "poll", "celebration")
 LIVE_CREATIVE_STATUSES = ("ACTIVE", "PAUSED", "DRAFT")
 POST_URN = re.compile(r"urn:li:(share|ugcPost):[0-9]+")
 SPONSOR_WARNING = (
@@ -382,6 +390,7 @@ class Creatives(Resource):
         intended_status: str = "ACTIVE",
         name: str | None = None,
         confirm: bool = False,
+        post_kind: str | None = None,
     ) -> WriteResult:
         """Add an existing page post to a campaign as a new creative. Dry run by default.
 
@@ -390,16 +399,26 @@ class Creatives(Resource):
         write when the campaign is in another account, has ended, is not a
         Sponsored Content campaign, or already runs this post. The new
         creative's id comes back as ``created_id``.
+
+        A document campaign (format ``SPONSORED_UPDATE_NATIVE_DOCUMENT``) needs
+        the post under ``content.documentAd.reference``; every other format
+        takes ``content.reference``. Pass ``post_kind`` (from
+        :func:`post_content_kind` on the post) to have a post that the campaign
+        cannot run refused here, in the dry run, rather than by LinkedIn on the
+        confirmed call: multi-image posts can't be sponsored at all, and a
+        campaign only takes posts matching its format.
         """
         action = "sponsor_post"
         post_urn = _require_post_urn(post_urn, action)
         status = require_choice(intended_status, SWITCHABLE_STATUSES, action, "intended_status")
         campaign = self._campaigns._owned(account_id, campaign_id, action)
         _require_sponsorable(campaign, action)
+        campaign_format = campaign.raw.get("format")
+        _require_post_fits_campaign(post_kind, campaign_format, campaign.id, action)
         self._refuse_duplicate(account_id, campaign, post_urn, action)
         body: dict = {
             "campaign": restli.campaign_urn(campaign.id),
-            "content": {"reference": post_urn},
+            "content": _creative_content(post_urn, campaign_format),
             "intendedStatus": status,
         }
         if name:
@@ -418,6 +437,8 @@ class Creatives(Resource):
                 "campaign_status": campaign.status,
                 "daily_budget": f"{to_money(daily.amount)} {daily.currency}" if daily else None,
                 "creative_status": status,
+                "campaign_format": campaign_format,
+                "post_kind": post_kind,
             },
             warning=SPONSOR_WARNING,
         )
@@ -448,6 +469,71 @@ def _require_post_urn(post_urn: str, action: str) -> str:
             field="post_urn",
         )
     return cleaned
+
+
+def post_content_kind(raw_post: dict) -> str:
+    """What a post carries, from its ``content``: the shape a campaign format must match.
+
+    ``document``, ``multi_image``, ``image``, ``video``, ``article``,
+    ``carousel``, ``poll``, ``celebration`` or ``text`` (no media). A single
+    ``media`` entry is told apart by its URN: ``urn:li:document:``,
+    ``urn:li:video:``, otherwise an image.
+    """
+    content = raw_post.get("content") or {}
+    if "multiImage" in content:
+        return "multi_image"
+    for key, kind in (
+        ("article", "article"),
+        ("carousel", "carousel"),
+        ("poll", "poll"),
+        ("celebration", "celebration"),
+    ):
+        if key in content:
+            return kind
+    media_id = str((content.get("media") or {}).get("id", ""))
+    if media_id.startswith("urn:li:document:"):
+        return "document"
+    if media_id.startswith("urn:li:video:"):
+        return "video"
+    if media_id:
+        return "image"
+    return "text"
+
+
+def _creative_content(post_urn: str, campaign_format: str | None) -> dict:
+    """The creative ``content`` for a referenced post: document ads nest it under ``documentAd``."""
+    if campaign_format == DOCUMENT_CAMPAIGN_FORMAT:
+        return {"documentAd": {"reference": post_urn}}
+    return {"reference": post_urn}
+
+
+def _require_post_fits_campaign(
+    post_kind: str | None, campaign_format: str | None, campaign_id: int, action: str
+) -> None:
+    """Refuse a post LinkedIn won't run in this campaign; unknown kinds or formats pass."""
+    if post_kind is None:
+        return
+    if post_kind in UNSPONSORABLE_POST_KINDS:
+        raise WriteRefusedError(
+            "post_not_sponsorable",
+            action,
+            f"a {post_kind.replace('_', '-')} post can't be sponsored; post it as a "
+            "single image, video or PDF document instead",
+            campaign_id=campaign_id,
+            post_kind=post_kind,
+        )
+    allowed_kinds = CAMPAIGN_FORMAT_POST_KINDS.get(campaign_format or "")
+    if allowed_kinds and post_kind not in allowed_kinds:
+        raise WriteRefusedError(
+            "post_format_mismatch",
+            action,
+            f"campaign {campaign_id} is a {campaign_format} campaign, which takes "
+            f"{' / '.join(allowed_kinds)} posts (this post is: {post_kind}); use a "
+            "campaign of the matching format",
+            campaign_id=campaign_id,
+            campaign_format=campaign_format,
+            post_kind=post_kind,
+        )
 
 
 def _require_sponsorable(campaign: Campaign, action: str) -> None:

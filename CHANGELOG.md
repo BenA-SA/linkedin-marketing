@@ -48,6 +48,15 @@ All notable changes to this project are documented here. The format follows
   a dry run by default like every write.
 
 ### Fixed
+- `sponsor_post` now sends `content.documentAd.reference` when the campaign's
+  format is `SPONSORED_UPDATE_NATIVE_DOCUMENT`: LinkedIn rejects a document
+  post sent as `content.reference`. Other formats keep `content.reference`.
+- `sponsor_post` takes an optional `post_kind` (from the new
+  `post_content_kind(raw_post)`) and refuses, in the dry run, a multi-image /
+  poll / celebration post (`post_not_sponsorable`) or a post whose type the
+  campaign's format doesn't take (`post_format_mismatch`). `li_sponsor_post`
+  reads the post first when the `organizations` module is on and passes its
+  kind, and its preview now includes `kind`. Live-checked 11 Dec 2026.
 - `Creative.content_reference` reads `content.standardUpdateAd.reference` (and
   any other format's nested `reference`), where LinkedIn returns a sponsored
   post's URN; it was always `None` for those ads.

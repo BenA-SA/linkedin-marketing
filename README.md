@@ -123,7 +123,12 @@ client.events.by_organizer(organization_id)
 **Sponsor a page post into an ad set.** Find the post by its text with the
 `organizations` module, then add it to an existing Sponsored Content campaign
 as a new ad. It is a dry run until `confirm=True`, and it is refused if that
-campaign already runs the post or has ended.
+campaign already runs the post or has ended. Each campaign takes one post type,
+set by its format: single image or article posts need a `STANDARD_UPDATE`
+campaign, PDF documents a `SPONSORED_UPDATE_NATIVE_DOCUMENT` one, videos
+`SINGLE_VIDEO`; multi-image posts can't be sponsored at all. Pass
+`post_kind=post_content_kind(post.raw)` (the MCP tool does this for you when
+`organizations` is on) to have a mismatch refused in the dry run.
 
 ```python
 post = client.organizations.find_posts(organization_id, "enterprise software")[0]
