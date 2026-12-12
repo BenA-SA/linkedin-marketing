@@ -49,7 +49,7 @@ def _jsonable(value: object) -> object:
         return str(to_money(value))
     if isinstance(value, date):
         return value.isoformat()
-    if isinstance(value, Money):
+    if isinstance(value, Model):
         return value.to_dict()
     if isinstance(value, list):
         return [_jsonable(item) for item in value]
@@ -478,6 +478,105 @@ class DmpSegment(Model):
             destination_status=destination.get("status"),
             audience_size=destination.get("audienceSize"),
             matched_count=destination.get("matchedCount"),
+            raw=raw,
+        )
+
+
+def _lookback_days(raw: dict | None) -> int | None:
+    """Days from a ``{duration, unit: DAY}`` look-back, or None."""
+    if not raw or raw.get("unit", "DAY") != "DAY":
+        return None
+    return raw.get("duration")
+
+
+def _english(raw: dict | None) -> str:
+    """The en_US text of a LinkedIn localized string, or ""."""
+    return ((raw or {}).get("localized") or {}).get("en_US", "")
+
+
+@dataclass(frozen=True)
+class EngagementTrigger(Model):
+    """What a member did to enter an engagement audience (``VIEW_FORM``, ``CLICK`` ...)."""
+
+    trigger: str
+    status: str
+    description: str
+    raw: dict = field(repr=False)
+
+    @property
+    def is_active(self) -> bool:
+        return self.status == "ACTIVE"
+
+    @classmethod
+    def from_api(cls, raw: dict) -> EngagementTrigger:
+        return cls(
+            trigger=raw.get("engagementTrigger", ""),
+            status=raw.get("engagementTriggerStatus", ""),
+            description=_english(raw.get("engagementTriggerDescription")),
+            raw=raw,
+        )
+
+
+@dataclass(frozen=True)
+class EngagementSourceType(Model):
+    """A kind of engagement an audience can be built from, with its look-back range."""
+
+    source_type: str
+    status: str
+    description: str
+    min_lookback_days: int | None
+    max_lookback_days: int | None
+    triggers: list[EngagementTrigger]
+    raw: dict = field(repr=False)
+
+    @property
+    def is_active(self) -> bool:
+        return self.status == "ACTIVE"
+
+    def trigger(self, name: str) -> EngagementTrigger | None:
+        """The trigger called ``name`` (case-insensitive), or None."""
+        wanted = name.strip().upper()
+        return next((item for item in self.triggers if item.trigger == wanted), None)
+
+    def allows_lookback(self, days: int) -> bool:
+        """Whether ``days`` is inside this source type's look-back range."""
+        too_short = self.min_lookback_days is not None and days < self.min_lookback_days
+        too_long = self.max_lookback_days is not None and days > self.max_lookback_days
+        return not (too_short or too_long)
+
+    @classmethod
+    def from_api(cls, raw: dict, triggers: list[EngagementTrigger]) -> EngagementSourceType:
+        return cls(
+            source_type=raw.get("engagementSourceType", ""),
+            status=raw.get("engagementSourceTypeStatus", ""),
+            description=_english(raw.get("engagementSourceTypeDescription")),
+            min_lookback_days=_lookback_days(raw.get("minLookBack")),
+            max_lookback_days=_lookback_days(raw.get("maxLookBack")),
+            triggers=triggers,
+            raw=raw,
+        )
+
+
+@dataclass(frozen=True)
+class EngagementRule(Model):
+    """One rule of an engagement audience: a source, a trigger and a look-back window."""
+
+    id: int
+    segment_id: int
+    source: str
+    trigger: str
+    lookback_days: int | None
+    raw: dict = field(repr=False)
+
+    @classmethod
+    def from_api(cls, raw: dict) -> EngagementRule:
+        trigger_urn = raw.get("engagementTrigger", "")
+        return cls(
+            id=int(raw.get("id", 0)),
+            segment_id=int(raw.get("dmpSegmentId", 0)),
+            source=raw.get("engagementSource", ""),
+            trigger=trigger_urn.rstrip(")").rsplit(",", 1)[-1] if trigger_urn else "",
+            lookback_days=_lookback_days((raw.get("timeFrame") or {}).get("timeSpan")),
             raw=raw,
         )
 

@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Engagement (retargeting) audiences in `audiences`:
+  `engagement_source_types` / `engagement_source_type` (MCP
+  `li_list_engagement_sources`) read the live source types, triggers and
+  look-back ranges; `create_engagement_segment` (`li_create_engagement_audience`)
+  creates a DMP segment with the source type as `sourcePlatform`;
+  `add_engagement_rules` (`li_add_engagement_rules`) batch-creates rules from
+  campaigns (or the organization, for company pages); `engagement_rules`
+  (`li_list_engagement_rules`) lists them. The dry run refuses an inactive type
+  or trigger, a look-back outside the live range, campaigns from another
+  account, and a trigger or window that differs from the segment's existing
+  rules, and skips sources the segment already has. Website-visitor audiences
+  (ad page sets) are not covered.
 - `organizations` can run on its own app: `LINKEDIN_ORGANIZATIONS_CLIENT_ID`,
   `_CLIENT_SECRET`, `_REFRESH_TOKEN` (or `_ACCESS_TOKEN`) give page calls a
   separate token provider, transport and guard, because LinkedIn grants the

@@ -650,6 +650,43 @@ def register_audiences(server, get_client: ClientFactory) -> None:
         method = audiences.add_companies if action == "ADD" else audiences.remove_companies
         return method(segment_id, rows, confirm).to_dict()
 
+    def li_list_engagement_sources() -> list[dict]:
+        return _dicts(get_client().audiences.engagement_source_types())
+
+    def li_create_engagement_audience(
+        name: str,
+        source_type: str,
+        description: str = "",
+        confirm: bool = False,
+        account_id: int | None = None,
+    ) -> dict:
+        client = get_client()
+        result = client.audiences.create_engagement_segment(
+            _account(client, account_id), name, source_type, description, confirm=confirm
+        )
+        return result.to_dict()
+
+    def li_add_engagement_rules(
+        segment_id: int,
+        trigger: str,
+        lookback_days: int,
+        campaign_ids: list[int] | None = None,
+        organization_id: int | None = None,
+        confirm: bool = False,
+    ) -> dict:
+        result = get_client().audiences.add_engagement_rules(
+            segment_id,
+            trigger,
+            lookback_days,
+            campaign_ids=campaign_ids or [],
+            organization_id=organization_id,
+            confirm=confirm,
+        )
+        return result.to_dict()
+
+    def li_list_engagement_rules(segment_id: int) -> list[dict]:
+        return _dicts(get_client().audiences.engagement_rules(segment_id))
+
     _add(
         server,
         li_list_audiences,
@@ -676,6 +713,38 @@ def register_audiences(server, get_client: ClientFactory) -> None:
         description=note
         + "Add or remove companies (name, website_domain, email_domain, organization_id or "
         "page_url; optional country)." + WRITE_NOTE,
+    )
+    _add(
+        server,
+        li_list_engagement_sources,
+        description=note
+        + "Engagement (retargeting) source types LinkedIn offers now, each with its triggers "
+        "and look-back range in days.",
+    )
+    _add(
+        server,
+        li_create_engagement_audience,
+        write=True,
+        description=note
+        + "Create an empty engagement (retargeting) audience for one source_type, e.g. "
+        "LEAD_GEN_FORMS, SINGLE_IMAGE_ADS, DOCUMENT_ADS, VIDEO_ADS, ORGANIZATION_PAGES. The new "
+        "segment id comes back as created_id; wait ~5 seconds, then li_add_engagement_rules."
+        + WRITE_NOTE,
+    )
+    _add(
+        server,
+        li_add_engagement_rules,
+        write=True,
+        description=note
+        + "Add rules to an engagement audience: one trigger (e.g. VIEW_FORM, LEAD_FORM_SUBMIT, "
+        "ENGAGEMENT, CLICK) and look-back window for every source. campaign_ids for ad sources, "
+        "organization_id for ORGANIZATION_PAGES. Checked against the live triggers and ranges."
+        + WRITE_NOTE,
+    )
+    _add(
+        server,
+        li_list_engagement_rules,
+        description=note + "The rules of an engagement audience (source, trigger, look-back).",
     )
 
 

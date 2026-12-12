@@ -254,7 +254,8 @@ class WriteRefusedError(LinkedInError):
     ``no_budget_cap``, ``no_daily_budget``, ``batch_too_large``,
     ``invalid_input``, ``rule_disabled``, ``version_too_old``,
     ``file_not_found``, ``file_too_large``, ``unsupported_file_type``,
-    ``untrusted_upload_url``.
+    ``untrusted_upload_url``, ``conflicts_with_existing_rules``,
+    ``already_in_segment``.
     """
 
     def __init__(self, reason: str, action: str, detail: str, **context):
