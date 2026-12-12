@@ -116,6 +116,13 @@ Other modules follow the same shape:
 client.leads.responses(account_id=account_id, lead_type="SPONSORED", limit=50)
 client.conversions.send_events(account_id, rule_id, [ConversionEvent(happened_at, email=...)])
 client.audiences.add_users(segment_id, [AudienceUser(email="someone@example.com")])
+
+# Engagement (retargeting) audience: people who opened a campaign's lead form in the
+# last 90 days. Each call is a dry run until confirm=True.
+created = client.audiences.create_engagement_segment(123456789, "Form openers", "LEAD_GEN_FORMS")
+client.audiences.add_engagement_rules(
+    int(created.created_id), "VIEW_FORM", 90, campaign_ids=[222222222]
+)
 client.organizations.posts(organization_id)
 client.events.by_organizer(organization_id)
 ```
@@ -195,7 +202,7 @@ a `context` dict of the values that caused it, ready for structured logging:
 | `ad_library` | LinkedIn Ad Library | none beyond a member token | **live-tested** | keyword, advertiser, payer, country and date search with capped paging |
 | `leads` | Lead Sync API | `r_marketing_leadgen_automation` | experimental | lead forms, lead form responses |
 | `conversions` | Conversions API | `r_ads` / `rw_conversions` | experimental | list rules (owned or shared); create rules singly or in batches of 100 with campaign auto-association and attribution settings; list and create campaign associations; send events identified by hashed email, click id, IPv4 address, Lead Gen Form response, external id or (optionally hashed) name, with dedup `event_id` |
-| `audiences` | Matched Audiences | `r_ads` / `rw_dmp_segments` | experimental | list/create DMP segments; add or remove contacts and companies |
+| `audiences` | Matched Audiences | `r_ads` / `rw_dmp_segments` | experimental | list/create DMP segments; add or remove contacts and companies; engagement (retargeting) audiences from lead form, single-image, document, video, conversation, event and company-page engagement |
 | `organizations` | Community Management API (its own app, see below) | `r_organization_social` / `w_organization_social`, `rw_organization_admin` | experimental (pages and posts live-tested) | pages you administer, posts, finding a post by its text, social metadata, follower/page/share statistics, follower count; create a post |
 | `events` | Events Management API | `r_events` | experimental | events by organizer (read-only) |
 | `members` | Share on LinkedIn | none / `w_member_social` (+ optional `openid profile`) | experimental | the member's person URN; post as the member (text, link, image, 2-20 images, PDF/PPT/DOC document) to PUBLIC or CONNECTIONS; repost a post with commentary; delete the member's own post |
@@ -409,7 +416,7 @@ Avoid pasting tokens into config files.
 | ad_library | `li_search_ad_library` |
 | leads | `li_list_lead_forms`, `li_list_leads` |
 | conversions | `li_list_conversion_rules`, `li_create_conversion_rule`\*, `li_create_conversion_rules`\*, `li_list_campaign_conversions`, `li_associate_campaigns_to_conversion`\*, `li_send_conversion_events`\* |
-| audiences | `li_list_audiences`, `li_create_audience`\*, `li_update_audience_contacts`\*, `li_update_audience_companies`\* |
+| audiences | `li_list_audiences`, `li_create_audience`\*, `li_update_audience_contacts`\*, `li_update_audience_companies`\*, `li_list_engagement_sources`, `li_create_engagement_audience`\*, `li_add_engagement_rules`\*, `li_list_engagement_rules` |
 | organizations | `li_list_my_organizations`, `li_list_organization_posts`, `li_find_organization_posts`, `li_post_engagement`, `li_organization_statistics`, `li_create_organization_post`\* |
 | events | `li_list_events` |
 | members | `li_get_member_urn`, `li_create_member_post`\*, `li_repost_as_member`\*, `li_delete_member_post`\* |
